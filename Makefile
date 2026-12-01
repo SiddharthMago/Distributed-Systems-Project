@@ -24,13 +24,14 @@ LOG ?= run/manual/$(ID).log
 
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
-.PHONY: help setup check-env directory peer test experiment
+.PHONY: help setup clear check-env directory peer test experiment
 export PYTHON VENV ID IP BIND PORT DIRECTORY_IP DIRECTORY_PORT DIRECTORY_URL
 export ADVERTISE STATE DB RATE VERBOSE INTERACTIVE CORRUPT_INDEX LOG
 
 help:
 	@printf '%s\n' \
 	  'make setup                         Create the virtual environment and install dependencies' \
+	  'make clear                         Delete generated run data, databases, logs, and checkpoints' \
 	  'make directory                     Start the persistent directory' \
 	  'make peer                          Start an interactive peer using .env or defaults' \
 	  'make peer ID=peer2 PORT=8102        Override settings for another peer' \
@@ -45,6 +46,9 @@ help:
 setup:
 	@"$$PYTHON" -m venv "$$VENV"
 	@"$$VENV/bin/python" -m pip install -r requirements-dev.txt
+
+clear:
+	rm -rf run
 
 check-env:
 	@test -x "$$VENV/bin/python" || { printf '%s\n' 'Python environment missing. Run make setup first.' >&2; exit 1; }

@@ -20,6 +20,18 @@ unnecessary. GNU Make is available through the command-line developer tools on
 macOS and the `make` package on Linux or WSL. To use a different Python executable,
 run `make setup PYTHON=python3` with Python 3.12 installed.
 
+To reset generated runtime data, stop running peers and the directory with
+Ctrl-C, then run:
+
+```sh
+make clear
+```
+
+`make clear` deletes the project's `run/` directory, including generated files,
+directory and peer databases, logs, experiment output, and download checkpoints
+stored there. Start the services again and republish files for a fresh test.
+Custom state, database, and log paths outside `run/` need separate cleanup.
+
 The equivalent commands without Make are:
 
 ```sh
