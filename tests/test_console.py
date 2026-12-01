@@ -263,3 +263,68 @@ def test_terminal_device_accepts_commands_and_ctrl_d(tmp_path):
         os.write(master, b"\x04")
         process.wait(timeout=5)
         assert process.returncode == 0, stderr_path.read_text()
+
+
+def test_shared_terminal_prints_full_chunk_details_without_changing_stdout_mode(tmp_path):
+    import select
+    import time
+    from contextlib import closing
+
+    from napster.download import SCHEMA, Checkpoint, state_dir
+    from napster.service import connect
+
+    output = tmp_path / "completed.bin"
+    output.write_bytes(b"x" * 100)
+    manifest = build_manifest(output, 1)
+    state = state_dir(output)
+    state.mkdir()
+    with closing(connect(state / "checkpoint.sqlite3", SCHEMA)) as db:
+        checkpoint = Checkpoint(state, db, manifest.id, manifest)
+        for index in range(100):
+            checkpoint.path(index).write_bytes(b"x")
+            checkpoint.record_attempt(index, "source", 1, "verified")
+
+    with Lab(tmp_path / "cluster") as lab:
+        lab.start_directory()
+        master, slave = pty.openpty()
+        lab.stack.callback(os.close, slave)
+        lab.stack.callback(os.close, master)
+        errors = tmp_path / "shared-terminal.stderr"
+        with errors.open("w") as stderr:
+            process = subprocess.Popen(
+                lab.command("peer", "--interactive", "--id", "shared",
+                            "--state", tmp_path / "peer", "--port", 0,
+                            "--directory", lab.directory),
+                stdin=slave, stdout=slave, stderr=stderr,
+            )
+        lab.stack.callback(stop, process)
+
+        def read_prompt():
+            chunks = []
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    chunks.append(os.read(master, 65536))
+                    if b"shared> " in b"".join(chunks):
+                        return b"".join(chunks).decode().replace("\r\n", "\n")
+                if process.poll() is not None:
+                    break
+            pytest.fail(f"Peer stopped or failed to display its prompt: {errors.read_text()}")
+
+        read_prompt()
+        assert os.get_blocking(slave), "Console input changed the shared terminal's output mode"
+        os.write(master, f"status {shlex.quote(str(output))} --details\n".encode())
+        # A real terminal may drain output slowly. Leave its small output buffer full briefly.
+        time.sleep(0.2)
+        text = read_prompt()
+        result = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        assert result["verified_chunks"] == result["commits"] == 100
+        assert len(result["chunks"]) == len(result["attempts"]) == 100
+        assert result["chunks"][-1]["idx"] == 99
+        assert process.poll() is None
+        os.write(master, b"health\n")
+        assert '"status": "ok"' in read_prompt()
+        os.write(master, b"exit\n")
+        process.wait(timeout=5)
+        assert process.returncode == 0, errors.read_text()
+        assert "BlockingIOError" not in errors.read_text()

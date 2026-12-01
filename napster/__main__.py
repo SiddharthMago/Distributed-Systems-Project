@@ -118,8 +118,14 @@ async def console(args, peer_url):
     command_parser = parser(args)
     reader = asyncio.StreamReader()
     loop = asyncio.get_running_loop()
-    # Duplicate stdin so closing the console transport does not close the caller's fd.
-    with os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=0) as stdin:
+    input_fd = sys.stdin.fileno()
+    if os.isatty(input_fd):
+        # dup() shares file flags with stdout on many terminals. Give asyncio its
+        # own terminal handle so nonblocking input cannot make output nonblocking.
+        console_fd = os.open(os.ttyname(input_fd), os.O_RDONLY | os.O_NOCTTY)
+    else:
+        console_fd = os.dup(input_fd)
+    with os.fdopen(console_fd, "rb", buffering=0) as stdin:
         transport, _ = await loop.connect_read_pipe(
             lambda: asyncio.StreamReaderProtocol(reader), stdin
         )
